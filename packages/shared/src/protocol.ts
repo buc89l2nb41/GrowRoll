@@ -44,7 +44,7 @@ export interface PlayerState {
 export interface JoinMessage {
   t: "join";
   name: string;
-  roomId?: string;
+  roomId: string;
 }
 
 /** Client reports picking up a shared map object (relay sync). */
@@ -78,6 +78,12 @@ export interface StateMessage {
   score?: number;
 }
 
+/** "I was rammed by this bigger ball." The smaller player reports it. */
+export interface BumpReportMessage {
+  t: "bump";
+  by: EntityId;
+}
+
 export interface PingMessage {
   t: "ping";
   time: number;
@@ -88,6 +94,7 @@ export type ClientMessage =
   | PickupReportMessage
   | InputMessage
   | StateMessage
+  | BumpReportMessage
   | PingMessage;
 
 // ---------------------------------------------------------------------------
@@ -103,6 +110,8 @@ export interface WelcomeMessage {
   tickRate: number;
   /** Assigned spawn position for this player. */
   spawn: Vec3;
+  /** Time left in the current round. Missing on older servers without rounds. */
+  roundMs?: number;
 }
 
 export interface SnapshotMessage {
@@ -129,9 +138,25 @@ export interface PickupMessage {
   newRadius: number;
 }
 
+/** `by` rammed `playerId`. */
+export interface BumpMessage {
+  t: "bump";
+  playerId: EntityId;
+  by: EntityId;
+}
+
+/** A new round begins: map and every ball start over. */
+export interface RoundStartMessage {
+  t: "roundStart";
+  roundMs: number;
+}
+
 export interface RoundEndMessage {
   t: "roundEnd";
+  /** Largest ball first. */
   ranking: { playerId: EntityId; name: string; radius: number }[];
+  /** Time until the next round starts. */
+  nextInMs: number;
 }
 
 export interface PongMessage {
@@ -144,18 +169,39 @@ export type ServerMessage =
   | SnapshotMessage
   | PlayerLeftMessage
   | PickupMessage
+  | BumpMessage
+  | RoundStartMessage
   | RoundEndMessage
   | PongMessage;
 
-/** Safe JSON parse into a ClientMessage (server-side use). */
+const isNumbers = (v: unknown, length: number): boolean =>
+  Array.isArray(v) && v.length === length && v.every(Number.isFinite);
+
+function isClientMessage(m: any): m is ClientMessage {
+  switch (m?.t) {
+    case "join":
+      return typeof m.name === "string" && m.name.length <= 24 && typeof m.roomId === "string" && /^[a-z0-9.-]{1,24}$/i.test(m.roomId);
+    case "state":
+      return isNumbers(m.pos, 3) && isNumbers(m.rot, 4) && m.radius > 0 && m.radius < 1000 && (m.score === undefined || Number.isFinite(m.score));
+    case "pickupReport":
+      return Number.isInteger(m.objectId) && m.objectId >= 0 && m.objectId < 1e7;
+    case "bump":
+      return typeof m.by === "string";
+    case "ping":
+      return Number.isFinite(m.time);
+    default:
+      return false;
+  }
+}
+
+/** Parses and checks what a client sent (server-side use). */
 export function parseClientMessage(raw: string): ClientMessage | null {
   try {
     const obj = JSON.parse(raw);
-    if (obj && typeof obj.t === "string") return obj as ClientMessage;
+    return isClientMessage(obj) ? obj : null;
   } catch {
-    /* ignore malformed input */
+    return null;
   }
-  return null;
 }
 
 /** Safe JSON parse into a ServerMessage (client-side use). */

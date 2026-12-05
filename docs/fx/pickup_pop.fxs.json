@@ -1,0 +1,221 @@
+{
+  "format": "fxsmith/7",
+  "name": "pickup_pop",
+  "seed": 11,
+  "duration": 0.4,
+  "loop": false,
+  "frames": 12,
+  "cell": 128,
+  "glow": 0,
+  "exposure": 1,
+  "tonemap": false,
+  "profile": "auto",
+  "camYaw": 0,
+  "camPitch": 0,
+  "camFov": 0,
+  "pixel": 0,
+  "pixelColors": 6,
+  "pixelPalette": [],
+  "pixelOutline": true,
+  "layers": [
+    {
+      "name": "dust",
+      "enabled": true,
+      "blend": "alpha",
+      "delay": 0,
+      "mode": "burst",
+      "count": 16,
+      "rate": 20,
+      "burstWindow": 0,
+      "emitTime": 0.3,
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "pathX": 0,
+      "pathY": 0,
+      "pathTime": 0,
+      "attach": false,
+      "life": [
+        0.3,
+        0.38
+      ],
+      "emitShape": "circle",
+      "emitPlane": "xy",
+      "emitRadius": 0.2,
+      "angle": 90,
+      "spread": 360,
+      "pitch": 0,
+      "spreadZ": 0,
+      "outward": true,
+      "orbit": 0,
+      "facing": "camera",
+      "speed": [
+        1.4,
+        2
+      ],
+      "drag": 4,
+      "gravity": 0,
+      "noiseAmp": 0,
+      "noiseFreq": 2,
+      "noiseSpeed": 1,
+      "size": [
+        0.28,
+        0.4
+      ],
+      "sizeCurve": [
+        [
+          0,
+          0.6
+        ],
+        [
+          0.3,
+          1
+        ],
+        [
+          1,
+          0.7
+        ]
+      ],
+      "alphaCurve": [
+        [
+          0,
+          0.9
+        ],
+        [
+          0.6,
+          0.7
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "rotation": [
+        0,
+        360
+      ],
+      "spin": [
+        0,
+        0
+      ],
+      "color": [
+        [
+          0,
+          "#fff8e1",
+          0.9
+        ],
+        [
+          1,
+          "#ffe9a8",
+          0.8
+        ]
+      ],
+      "intensity": 1,
+      "erosion": [
+        0,
+        0.5
+      ],
+      "softness": 0.1,
+      "noiseScale": 2,
+      "shade": 0.15,
+      "type": "puff"
+    },
+    {
+      "name": "glints",
+      "enabled": true,
+      "blend": "alpha",
+      "delay": 0,
+      "mode": "burst",
+      "count": 20,
+      "rate": 20,
+      "burstWindow": 0,
+      "emitTime": 0.3,
+      "x": 0,
+      "y": 0,
+      "z": 0,
+      "pathX": 0,
+      "pathY": 0,
+      "pathTime": 0,
+      "attach": false,
+      "life": [
+        0.3,
+        0.38
+      ],
+      "emitShape": "circle",
+      "emitPlane": "xy",
+      "emitRadius": 0.25,
+      "angle": 90,
+      "spread": 360,
+      "pitch": 0,
+      "spreadZ": 0,
+      "outward": true,
+      "orbit": 0,
+      "facing": "camera",
+      "speed": [
+        2.4,
+        4
+      ],
+      "drag": 5,
+      "gravity": 0,
+      "noiseAmp": 0,
+      "noiseFreq": 2,
+      "noiseSpeed": 1,
+      "size": [
+        1,
+        1
+      ],
+      "sizeCurve": [
+        [
+          0,
+          1
+        ],
+        [
+          0.6,
+          0.9
+        ],
+        [
+          1,
+          0.3
+        ]
+      ],
+      "alphaCurve": [
+        [
+          0,
+          1
+        ],
+        [
+          0.8,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "rotation": [
+        0,
+        360
+      ],
+      "spin": [
+        0,
+        0
+      ],
+      "color": [
+        [
+          0,
+          "#ffe14d",
+          1
+        ],
+        [
+          1,
+          "#ffb300",
+          1
+        ]
+      ],
+      "intensity": 1,
+      "stretch": 0.03,
+      "width": 0.13,
+      "type": "sparks"
+    }
+  ]
+}

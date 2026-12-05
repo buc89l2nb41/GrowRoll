@@ -1,10 +1,13 @@
 import {
   MAX_PLAYERS_PER_ROOM,
+  ROUND_DURATION,
+  ROUND_RESULT_DURATION,
   START_RADIUS,
   WORLD_SEED,
   type EntityId,
   type PlayerState,
   type Quat,
+  type RoundEndMessage,
   type Vec3,
 } from "@growroll/shared";
 
@@ -17,9 +20,7 @@ export class Room {
   readonly id: string;
   readonly mapSeed: number = WORLD_SEED;
   private players = new Map<EntityId, PlayerState>();
-  /** Map objects already picked (by stable object index). */
-  readonly pickedObjects = new Set<number>();
-  /** Who picked each object, so late joiners can draw it on that ball. */
+  /** Map objects already picked (by stable object index) and who picked them. */
   private pickedBy = new Map<number, EntityId>();
 
   constructor(id: string) {
@@ -62,25 +63,45 @@ export class Room {
     this.players.delete(id);
   }
 
-  /** Phase 2: reset shared map state when the room empties (per-player respawn later). */
+  /** Put every picked object back on the map. */
   resetWorld(): void {
-    const n = this.pickedObjects.size;
-    this.pickedObjects.clear();
     this.pickedBy.clear();
-    if (n > 0) console.log(`[reset] room empty — cleared ${n} picked object(s)`);
+  }
+
+  /** False while the result screen is showing. */
+  roundPlaying = false;
+  private phaseEndsAt = 0;
+
+  /** Time left in the current phase (playing or result screen). */
+  get phaseMsLeft(): number {
+    return Math.max(0, this.phaseEndsAt - Date.now());
+  }
+
+  startRound(): void {
+    this.resetWorld();
+    this.roundPlaying = true;
+    this.phaseEndsAt = Date.now() + ROUND_DURATION * 1000;
+  }
+
+  endRound(): void {
+    this.roundPlaying = false;
+    this.phaseEndsAt = Date.now() + ROUND_RESULT_DURATION * 1000;
+  }
+
+  /** Largest ball first. */
+  ranking(): RoundEndMessage["ranking"] {
+    return [...this.players.values()]
+      .sort((a, b) => b.radius - a.radius)
+      .map((p) => ({ playerId: p.id, name: p.name, radius: p.radius }));
   }
 
   hasPlayer(id: EntityId): boolean {
     return this.players.has(id);
   }
 
-  /** objectId → player still in the room, if any. */
-  pickedAttachments(): [number, EntityId][] {
-    const out: [number, EntityId][] = [];
-    for (const [objectId, playerId] of this.pickedBy) {
-      if (this.players.has(playerId)) out.push([objectId, playerId]);
-    }
-    return out;
+  /** [objectId, player]. The player is "" when no longer in the room. */
+  picked(): [number, EntityId][] {
+    return [...this.pickedBy].map(([objectId, id]) => [objectId, this.players.has(id) ? id : ""]);
   }
 
   setState(id: EntityId, pos: Vec3, rot: Quat, radius: number, score: number): void {
@@ -93,8 +114,7 @@ export class Room {
   }
 
   reportPickup(objectId: number, playerId: EntityId): boolean {
-    if (this.pickedObjects.has(objectId)) return false;
-    this.pickedObjects.add(objectId);
+    if (this.pickedBy.has(objectId)) return false;
     this.pickedBy.set(objectId, playerId);
     return true;
   }

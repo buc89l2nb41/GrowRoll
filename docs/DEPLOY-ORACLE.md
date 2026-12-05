@@ -121,11 +121,7 @@ cloudflared tunnel --url http://localhost:8080
 
 ## 6. 프론트엔드(Vercel) 연결
 
-Vercel 프로젝트 환경변수:
-```
-VITE_SERVER_URL = wss://your-domain.example.com
-```
-클라이언트는 이 값으로 WebSocket에 접속합니다. (미설정 시 로컬 `ws://localhost:8080` 사용)
+배포된 게임이 접속하는 주소는 `packages/client/src/city.ts`의 `SERVER_URL`에 적혀 있습니다(지금 `wss://growroll.testadd.party`). 주소를 바꾸면 이 줄을 고치고 다시 배포합니다. Vercel 환경변수는 쓰지 않습니다.
 
 ---
 

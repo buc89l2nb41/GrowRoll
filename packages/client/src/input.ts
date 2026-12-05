@@ -32,6 +32,8 @@ export class Input {
     window.addEventListener("keydown", (e) => {
       // Ignore OS key-repeat so a single tap does not keep "pressing".
       if (e.repeat) return;
+      // Typing a name or pressing a focused button is not steering.
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return;
       if (
         e.code === "ArrowUp" ||
         e.code === "ArrowDown" ||
@@ -91,13 +93,6 @@ export class Input {
     knob.className = "knob";
     base.appendChild(knob);
     document.body.appendChild(base);
-
-    const hint = document.getElementById("hint");
-    if (hint) {
-      hint.textContent = "이동: 조이스틱 · 카메라: 화면 드래그";
-      hint.style.left = "auto";
-      hint.style.right = "16px";
-    }
 
     const update = (e: PointerEvent) => {
       const r = base.getBoundingClientRect();
