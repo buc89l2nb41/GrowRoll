@@ -15,6 +15,18 @@ const HEARTBEAT_MS = 30_000;
 
 const wss = new WebSocketServer({ port: PORT, maxPayload: 4096 });
 
+wss.on("listening", () => {
+  console.log(`GrowRoll relay server listening on ws://0.0.0.0:${PORT} @ ${SNAPSHOT_RATE}Hz`);
+});
+wss.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EADDRINUSE") {
+    console.error(`${PORT} 포트가 이미 쓰이고 있습니다. 다른 GrowRoll 서버가 켜져 있는지 확인하거나 PORT를 바꿔 실행하세요.`);
+  } else {
+    console.error(`서버를 열지 못했습니다: ${err.message}`);
+  }
+  process.exit(1);
+});
+
 /** Rooms exist while someone is in them. */
 const rooms = new Map<string, Room>();
 
@@ -158,5 +170,3 @@ setInterval(() => {
     }
   }
 }, HEARTBEAT_MS);
-
-console.log(`GrowRoll relay server listening on ws://0.0.0.0:${PORT} @ ${SNAPSHOT_RATE}Hz`);
