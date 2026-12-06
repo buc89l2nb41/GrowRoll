@@ -378,18 +378,10 @@ export class CityWorld {
       walls = this.collide(speed, picked);
     }
 
-    // Squeezed between two walls: the smaller one gives way, so the ball never gets stuck.
-    let squeezed = walls.some((w) => w.inside);
-    for (const a of walls) {
-      const b = walls.find((w) => w.nx * a.nx + w.nz * a.nz < -0.3 && w.prop >= a.prop);
-      if (!b) continue;
-      const it = this.items[a.prop]![a.index]!;
-      if (!it.alive || CITY_PROPS[a.prop]!.size > this.radius * 3.2) {
-        squeezed ||= it.alive;
-        continue;
-      }
-      picked.push({ prop: a.prop, index: a.index, dir: this.take(a.prop, it, 0) });
-    }
+    // Squeezed between two walls. Nothing bigger than the ball ever sticks (that once depended on the angle);
+    // staying squeezed moves the ball to a free spot below.
+    const squeezed =
+      walls.some((w) => w.inside) || walls.some((a) => walls.some((b) => b.nx * a.nx + b.nz * a.nz < -0.3));
 
     // Small things wedged against a wall: the wall keeps the ball off them, but what is stuck on it reaches.
     if (walls.length) {

@@ -82,7 +82,7 @@ const html = `
     <ol class="paper" id="c-rank" hidden></ol>
   </div>
   <div id="c-toasts" aria-live="polite"></div>
-  <div id="c-level" aria-live="polite" hidden><small>칭호가 올랐습니다</small><b></b><span></span></div>
+  <div id="c-level" aria-live="polite" hidden><small>이제부터 당신은</small><b></b><span></span></div>
 </div>
 <section id="menu">
   <div class="awning"></div>
