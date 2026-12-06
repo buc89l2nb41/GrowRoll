@@ -45,6 +45,8 @@ export interface JoinMessage {
   t: "join";
   name: string;
   roomId: string;
+  /** How many shared things the map has. When all are taken the round ends early. */
+  shared?: number;
 }
 
 /** Client reports picking up a shared map object (relay sync). */
@@ -75,13 +77,27 @@ export interface StateMessage {
   pos: Vec3;
   rot: Quat;
   radius: number;
+  /** Things picked up this round. */
   score?: number;
+  /** Orders finished this round. */
+  orders?: number;
+  /** Volume (radius³) taken from bigger balls by bumping them this round. */
+  gain?: number;
+  /** Holds the one UFO. */
+  ufo?: boolean;
 }
 
-/** "I was rammed by this bigger ball." The smaller player reports it. */
+/**
+ * "I bumped your bigger ball and took this much." The smaller ball's player
+ * decides (that screen sees the touch first) and sends it; both balls move
+ * toward the middle size.
+ */
 export interface BumpReportMessage {
   t: "bump";
-  by: EntityId;
+  /** The bigger ball. */
+  with: EntityId;
+  /** Volume (radius³) going from that ball to the sender's. */
+  amount: number;
 }
 
 export interface PingMessage {
@@ -138,11 +154,23 @@ export interface PickupMessage {
   newRadius: number;
 }
 
-/** `by` rammed `playerId`. */
+/** `from` (the bigger ball) gives `amount` of volume to `to`. */
 export interface BumpMessage {
   t: "bump";
+  from: EntityId;
+  to: EntityId;
+  amount: number;
+}
+
+/** One player's line on the result screen. */
+export interface RoundResult {
   playerId: EntityId;
-  by: EntityId;
+  name: string;
+  radius: number;
+  count: number;
+  orders: number;
+  gain: number;
+  ufo: boolean;
 }
 
 /** A new round begins: map and every ball start over. */
@@ -154,7 +182,10 @@ export interface RoundStartMessage {
 export interface RoundEndMessage {
   t: "roundEnd";
   /** Largest ball first. */
-  ranking: { playerId: EntityId; name: string; radius: number }[];
+  ranking: RoundResult[];
+  /** Shared things taken this round, and how many there were. */
+  cleared?: number;
+  total?: number;
   /** Time until the next round starts. */
   nextInMs: number;
 }
@@ -180,13 +211,26 @@ const isNumbers = (v: unknown, length: number): boolean =>
 function isClientMessage(m: any): m is ClientMessage {
   switch (m?.t) {
     case "join":
-      return typeof m.name === "string" && m.name.length <= 24 && typeof m.roomId === "string" && /^[a-z0-9.-]{1,24}$/i.test(m.roomId);
+      return (
+        typeof m.name === "string" &&
+        m.name.length <= 24 &&
+        typeof m.roomId === "string" &&
+        /^[a-z0-9.-]{1,24}$/i.test(m.roomId) &&
+        (m.shared === undefined || (Number.isInteger(m.shared) && m.shared > 0 && m.shared < 1e6))
+      );
     case "state":
-      return isNumbers(m.pos, 3) && isNumbers(m.rot, 4) && m.radius > 0 && m.radius < 1000 && (m.score === undefined || Number.isFinite(m.score));
+      return (
+        isNumbers(m.pos, 3) &&
+        isNumbers(m.rot, 4) &&
+        m.radius > 0 &&
+        m.radius < 1000 &&
+        [m.score, m.orders, m.gain].every((v) => v === undefined || (Number.isFinite(v) && v >= 0 && v < 1e12)) &&
+        (m.ufo === undefined || typeof m.ufo === "boolean")
+      );
     case "pickupReport":
       return Number.isInteger(m.objectId) && m.objectId >= 0 && m.objectId < 1e7;
     case "bump":
-      return typeof m.by === "string";
+      return typeof m.with === "string" && Number.isFinite(m.amount) && m.amount > 0 && m.amount < 1e12;
     case "ping":
       return Number.isFinite(m.time);
     default:

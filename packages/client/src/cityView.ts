@@ -99,7 +99,7 @@ export class CityView {
   readonly material: THREE.Material;
   zoom = 1;
   private beside = false;
-  private ball = new THREE.Group();
+  readonly ball = new THREE.Group();
   private attached = new THREE.Group();
   private core: THREE.Mesh;
   private sky = new THREE.Color();
@@ -373,6 +373,8 @@ export class CityView {
     this.squash = Math.min(0.1, this.squash + this.squashSpeed * dt);
     ball.position.copy(at);
     ball.scale.setScalar(1 + this.squash);
+    // Blinks after being moved out of a tight spot.
+    ball.visible = world.blink <= 0 || Math.floor(world.blink * 10) % 2 === 0;
     this.core.scale.setScalar(shown * 0.92);
     this.attached.scale.setScalar(zoom);
     city.scale.setScalar(zoom);

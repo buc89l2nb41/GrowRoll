@@ -224,6 +224,15 @@
   background: var(--ink);
   color: var(--yellow);
 }
+/* How much of the city everybody rolled up together */
+#play .team {
+  width: 190px;
+  padding: 4px 10px 6px;
+  font-size: 13px;
+}
+#play .team span { display: flex; justify-content: space-between; }
+#play .team b { font-variant-numeric: tabular-nums; }
+#play .team .bar i { background: var(--green); }
 #c-time {
   position: fixed;
   top: calc(12px + env(safe-area-inset-top));
@@ -306,6 +315,52 @@
 @keyframes pop {
   from { opacity: 0; transform: translateY(14px) scale(0.75); }
   60% { transform: scale(1.06); }
+}
+#c-team-who { font-style: normal; }
+/* Level up: the next title in the middle of the screen */
+#c-level {
+  position: fixed;
+  z-index: 31;
+  top: 34%;
+  left: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 10px 34px 12px;
+  border: var(--edge);
+  border-radius: 18px;
+  background: var(--yellow);
+  box-shadow: 0 6px 0 #2b2d35;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  white-space: nowrap;
+}
+#c-level::before {
+  /* Rays behind the banner */
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -90px -60px;
+  background: repeating-conic-gradient(rgb(255 230 120 / 0.55) 0 10deg, transparent 10deg 20deg);
+  -webkit-mask: radial-gradient(closest-side, #000 40%, transparent);
+  mask: radial-gradient(closest-side, #000 40%, transparent);
+}
+#c-level small { font-size: 15px; font-weight: 900; color: var(--red); }
+#c-level b { font-size: 38px; line-height: 1.15; }
+#c-level span { font-size: 15px; font-weight: 700; }
+#c-level.show { animation: level 2.6s ease-out forwards; }
+#c-level.show::before { animation: rays 2.6s linear; }
+@keyframes level {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3) rotate(-8deg); }
+  12% { opacity: 1; transform: translate(-50%, -50%) scale(1.15) rotate(2deg); }
+  20% { transform: translate(-50%, -50%) scale(1) rotate(0); }
+  82% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  100% { opacity: 0; transform: translate(-50%, -62%) scale(0.95); }
+}
+@keyframes rays { to { transform: rotate(60deg); } }
+#play .size.flash { animation: flash 0.9s ease-out; }
+@keyframes flash {
+  0%, 40% { background: var(--yellow); transform: scale(1.08); }
 }
 #rivals .rival {
   position: fixed;
@@ -424,6 +479,29 @@
   background: var(--yellow);
 }
 #city .receipt .board { margin-top: 4px; }
+#city .receipt .team {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--green);
+  color: #fff;
+  text-align: center;
+}
+#city .receipt .team b { display: block; font-size: 22px; font-weight: 900; }
+#city .receipt .awards {
+  border-block: 0;
+  padding: 0;
+}
+#city .receipt .awards li { gap: 8px; font-size: 14px; }
+#city .receipt .awards em {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 4px;
+  background: var(--yellow);
+  font-style: normal;
+  font-weight: 900;
+}
+#city .receipt .awards li.me span { font-weight: 900; }
+#city .receipt .awards small { margin-left: auto; color: #6b6558; }
 
 @media (max-width: 640px) {
   #menu {
@@ -440,10 +518,14 @@
   #play .next { grid-template-columns: 28px 1fr; font-size: 12px; }
   #play .next img, #play .order img { width: 28px; height: 28px; }
   #play .order { font-size: 13px; }
+  #play .team { width: 148px; font-size: 12px; padding: 3px 8px 5px; }
   #c-time { left: auto; right: 72px; transform: none; font-size: 22px; padding: 6px 10px; }
   #c-toasts { top: 22%; }
   #city .toast { font-size: 17px; }
   #city .toast.big { font-size: 20px; }
+  #c-level { top: 40%; padding: 8px 22px 10px; }
+  #c-level b { font-size: 28px; }
+  #c-level small, #c-level span { font-size: 13px; }
 }
 /* Phones held sideways */
 @media (max-height: 520px) and (min-width: 641px) {
@@ -459,5 +541,5 @@
   #city .board { min-height: 46px; padding-block: 4px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  #city .toast { animation: none; }
+  #city .toast, #c-level.show, #c-level.show::before, #play .size.flash { animation: none; }
 }

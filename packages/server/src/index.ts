@@ -64,12 +64,12 @@ function findRoom(wanted: string): Room | null {
 }
 
 function roundEndMessage(room: Room): ServerMessage {
-  return { t: "roundEnd", ranking: room.ranking(), nextInMs: room.phaseMsLeft };
+  return { t: "roundEnd", ranking: room.ranking(), nextInMs: room.phaseMsLeft, cleared: room.cleared, total: room.sharedTotal };
 }
 
-/** Switch between playing and the result screen when the current phase runs out. */
+/** Switch between playing and the result screen when the current phase runs out (or the city is all rolled up). */
 function advanceRound(room: Room): void {
-  if (room.phaseMsLeft > 0) return;
+  if (room.phaseMsLeft > 0 && !(room.roundPlaying && room.allCleared)) return;
   if (room.roundPlaying) {
     room.endRound();
     broadcast(room, roundEndMessage(room));
@@ -79,13 +79,14 @@ function advanceRound(room: Room): void {
   }
 }
 
-function join(client: Client, name: string, roomId: string): void {
+function join(client: Client, name: string, roomId: string, shared?: number): void {
   const { id, socket } = client;
   const room = findRoom(roomId);
   if (!room) {
     socket.close(1013, "room full");
     return;
   }
+  if (shared) room.sharedTotal = Math.max(room.sharedTotal, shared);
   // Empty room = new session.
   if (room.playerCount === 0) room.startRound();
   client.room = room;
@@ -120,10 +121,10 @@ wss.on("connection", (socket) => {
 
     switch (msg.t) {
       case "join":
-        if (!room) join(client, msg.name || "Player", msg.roomId);
+        if (!room) join(client, msg.name || "Player", msg.roomId, msg.shared);
         break;
       case "state":
-        room?.setState(id, msg.pos, msg.rot, msg.radius, msg.score ?? 0);
+        room?.setState(id, msg.pos, msg.rot, msg.radius, msg.score ?? 0, { orders: msg.orders, gain: msg.gain, ufo: msg.ufo });
         break;
       case "pickupReport":
         if (room?.roundPlaying && room.reportPickup(msg.objectId, id)) {
@@ -131,7 +132,7 @@ wss.on("connection", (socket) => {
         }
         break;
       case "bump":
-        if (room?.roundPlaying && room.hasPlayer(msg.by)) broadcast(room, { t: "bump", playerId: id, by: msg.by });
+        if (room?.roundPlaying && room.hasPlayer(msg.with) && msg.with !== id) broadcast(room, { t: "bump", from: msg.with, to: id, amount: msg.amount });
         break;
       case "ping":
         send(socket, { t: "pong", time: msg.time });

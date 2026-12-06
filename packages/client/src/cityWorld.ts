@@ -122,10 +122,29 @@ export const CITY_HALF = CITY_MAP.half;
 const SPEED = 5.5;
 /** Online, things from this size up are there once for everybody. Smaller ones each player has for themselves. */
 const SHARED_SIZE = 3;
-/** A rammed ball shrinks to this share. */
-const RAMMED = 0.88;
 /** Share of an object's volume that the ball gains. */
 const GROWTH = 0.13;
+/** Things small enough are picked up this far out (times the radius): the stuck things stick out. */
+const GRAB = 1.15;
+/** Low things are picked up when the ball rolls over them this close to their center (times the radius). */
+const OVER = 0.9;
+/** Speed of a bumped ball, in radii per second (rolling is 11). */
+const KNOCK = 16;
+/** Wedged or inside something this long (seconds) means stuck. */
+const STUCK_TIME = 0.8;
+const BLINK_TIME = 1.5;
+/** Seconds of getting nowhere in a walled pocket before hopping out. */
+const TRAP_TIME = 3;
+
+interface Wall {
+  prop: number;
+  index: number;
+  /** Points from the wall to the ball. */
+  nx: number;
+  nz: number;
+  /** The ball's center was inside the box. */
+  inside: boolean;
+}
 /** Diameter an average player should end the round with. */
 const GOAL_DIAMETER = 50;
 
@@ -147,6 +166,9 @@ export interface Pickup {
   dir: [number, number, number];
 }
 
+/** Id of the n-th shared thing of a kind, the same on every client. */
+export const sharedId = (prop: number, n: number): number => prop * 10000 + n;
+
 function buildLayout(): CityItem[][] {
   /** Things on the map, so that loose things are not placed inside them. */
   const taken: [number, number, number, number][] = [];
@@ -156,7 +178,7 @@ function buildLayout(): CityItem[][] {
       const c = Math.abs(Math.cos(yaw));
       const s = Math.abs(Math.sin(yaw));
       taken.push([x, z, (w * c + d * s) / 2, (w * s + d * c) / 2]);
-      return { x, z, yaw, paint, alive: true, id: size >= SHARED_SIZE ? i * 10000 + n : undefined };
+      return { x, z, yaw, paint, alive: true, id: size >= SHARED_SIZE ? sharedId(i, n) : undefined };
     }),
   );
 
@@ -210,8 +232,19 @@ export class CityWorld {
   vz = 0;
   /** How hard the last step ran into something, 0 to 1. */
   impact = 0;
+  /** Seconds the ball still blinks after being moved out of a tight spot. */
+  blink = 0;
+  /** Set when the ball was just moved out of a tight spot; the game clears it. */
+  unstuck = false;
+  private stuck = 0;
   private time = 0;
   private shared = new Map(this.items.flat().flatMap((it) => (it.id === undefined ? [] : [[it.id, it] as const])));
+  /** Ground area of each shared thing, by id. */
+  private sharedAreaOf = new Map(
+    this.items.flatMap((list, prop) => list.flatMap((it) => (it.id === undefined ? [] : [[it.id, CITY_PROPS[prop]!.w * CITY_PROPS[prop]!.d] as const]))),
+  );
+  private sharedArea = [...this.sharedAreaOf.values()].reduce((a, b) => a + b, 0);
+  private clearedArea = 0;
   private grids = this.items.map((list, prop) => {
     const grid = new Map<number, number[]>();
     const cell = this.cellSize(prop);
@@ -234,8 +267,12 @@ export class CityWorld {
     this.x = x;
     this.z = z;
     this.vx = this.vz = 0;
+    this.blink = this.stuck = 0;
+    this.unstuck = false;
+    this.trap.last = -99;
     this.radius = Math.max(START_DIAMETER, this.expected() * 0.6) / 2;
     for (const list of this.items) for (const it of list) it.alive = true;
+    this.clearedArea = 0;
     if (this.radius > START_DIAMETER) this.moveToFreeSpot();
   }
 
@@ -275,14 +312,30 @@ export class CityWorld {
   /** Another player took a shared thing. */
   remove(id: number): void {
     const it = this.shared.get(id);
-    if (it) it.alive = false;
+    if (!it?.alive) return;
+    it.alive = false;
+    this.clearedArea += this.sharedAreaOf.get(id) ?? 0;
   }
 
-  /** A bigger ball ran into this one, coming from (-nx, -nz). */
-  rammed(nx: number, nz: number): void {
-    this.radius = Math.max(START_DIAMETER / 2, this.radius * RAMMED);
-    this.vx = nx * this.radius * 30;
-    this.vz = nz * this.radius * 30;
+  /** How many things all players share. */
+  get sharedCount(): number {
+    return this.shared.size;
+  }
+
+  /** Share of the city rolled up so far: the ground area of the shared things that are gone, 0 to 1. */
+  get cleared(): number {
+    return this.sharedArea ? Math.min(1, this.clearedArea / this.sharedArea) : 0;
+  }
+
+  /** Adds (or takes away) volume, as radius³. */
+  resize(volume: number): void {
+    this.radius = Math.max(START_DIAMETER / 2, Math.cbrt(Math.max(0, this.radius ** 3 + volume)));
+  }
+
+  /** Bounced off another ball toward (nx, nz), at `strength` of a full knock. */
+  knock(nx: number, nz: number, strength = 1): void {
+    this.vx = nx * this.radius * KNOCK * strength;
+    this.vz = nz * this.radius * KNOCK * strength;
   }
 
   /** Things this much smaller than the ball are gone from view and from play. */
@@ -309,19 +362,122 @@ export class CityWorld {
   step(dt: number, dirX: number, dirZ: number): Pickup[] {
     this.time += dt;
     this.impact = 0;
+    this.blink = Math.max(0, this.blink - dt);
     const speed = this.radius * 2 * SPEED;
     const ease = 1 - Math.exp(-dt * 9);
     this.vx += (dirX * speed - this.vx) * ease;
     this.vz += (dirZ * speed - this.vz) * ease;
-    this.x += this.vx * dt;
-    this.z += this.vz * dt;
 
+    // A fast ball (thrown by a bump, or a slow frame) moves in short pieces, so it cannot jump into or through things.
+    const parts = Math.min(6, Math.ceil((Math.hypot(this.vx, this.vz) * dt) / (this.radius * 0.3)) || 1);
     const picked: Pickup[] = [];
-    const walls: { prop: number; index: number; nx: number; nz: number }[] = [];
+    let walls: Wall[] = [];
+    for (let i = 0; i < parts; i++) {
+      this.x += (this.vx * dt) / parts;
+      this.z += (this.vz * dt) / parts;
+      walls = this.collide(speed, picked);
+    }
+
+    // Squeezed between two walls: the smaller one gives way, so the ball never gets stuck.
+    let squeezed = walls.some((w) => w.inside);
+    for (const a of walls) {
+      const b = walls.find((w) => w.nx * a.nx + w.nz * a.nz < -0.3 && w.prop >= a.prop);
+      if (!b) continue;
+      const it = this.items[a.prop]![a.index]!;
+      if (!it.alive || CITY_PROPS[a.prop]!.size > this.radius * 3.2) {
+        squeezed ||= it.alive;
+        continue;
+      }
+      picked.push({ prop: a.prop, index: a.index, dir: this.take(a.prop, it, 0) });
+    }
+
+    // Small things wedged against a wall: the wall keeps the ball off them, but what is stuck on it reaches.
+    if (walls.length) {
+      for (let prop = 0; prop < CITY_PROPS.length && CITY_PROPS[prop]!.size <= this.radius * 2; prop++) {
+        if (this.isTiny(prop)) continue;
+        this.near(prop, this.x, this.z, this.radius * GRAB, (it, index) => {
+          if (this.gapTo(prop, it) >= this.radius * GRAB) return;
+          const ix = it.x - this.x;
+          const iz = it.z - this.z;
+          // Wall normals point at the ball, so a thing toward a wall is against one.
+          if (!walls.some((w) => ix * w.nx + iz * w.nz < 0)) return;
+          const dy = this.radius - Math.min(CITY_PROPS[prop]!.h, this.radius);
+          picked.push({ prop, index, dir: this.take(prop, it, -dy) });
+        });
+      }
+    }
+
+    const limit = CITY_HALF - this.radius;
+    const edge = Math.abs(this.x) > limit || Math.abs(this.z) > limit;
+    this.x = Math.max(-limit, Math.min(limit, this.x));
+    this.z = Math.max(-limit, Math.min(limit, this.z));
+
+    // Stuck inside something or wedged for a moment: hop to the nearest free spot.
+    this.stuck = squeezed ? this.stuck + dt : 0;
+    if (this.stuck > STUCK_TIME) this.unstick(1.5);
+    else this.watchTrap(dt, dirX, dirZ, walls.length > 0 || edge);
+    return picked;
+  }
+
+  /**
+   * Walled in a pocket (between buildings and the map edge) too small to leave: the player keeps
+   * trying different ways, touches walls, and gets nowhere. Then hop out, a bit farther each time.
+   */
+  private watchTrap(dt: number, dirX: number, dirZ: number, touching: boolean): void {
+    const t = this.trap;
+    const len = Math.hypot(dirX, dirZ);
+    if (len < 0.5 || Math.hypot(this.x - t.x, this.z - t.z) > this.radius * 2.5) {
+      t.x = this.x;
+      t.z = this.z;
+      t.held = t.touch = t.sumX = t.sumZ = 0;
+      return;
+    }
+    t.held += dt;
+    if (touching) t.touch += dt;
+    t.sumX += (dirX / len) * dt;
+    t.sumZ += (dirZ / len) * dt;
+    // Pushing one way only (like into a building on purpose) never counts.
+    const tried = Math.hypot(t.sumX, t.sumZ) < t.held * 0.5;
+    if (t.held > TRAP_TIME && t.touch > t.held * 0.3 && tried) {
+      t.again = this.time - t.last < 8 ? t.again * 2 : 1;
+      t.last = this.time;
+      this.unstick(Math.min(40, 4 * t.again));
+    }
+  }
+
+  private trap = { x: 0, z: 0, held: 0, touch: 0, sumX: 0, sumZ: 0, last: -99, again: 1 };
+
+  /** Moves the ball to the closest spot at least `from` radii away where nothing too big stands, and makes it blink. */
+  private unstick(from: number): void {
+    const limit = CITY_HALF - this.radius;
+    const fits = (x: number, z: number) => Math.abs(x) < limit && Math.abs(z) < limit && !this.covers(x, 0, z, this.radius * 1.1);
+    search: for (let ring = 1; ring <= 40; ring++) {
+      const out = this.radius * (from + ring * 0.5);
+      for (let k = 0; k < 16; k++) {
+        const a = (k / 16) * Math.PI * 2;
+        const x = this.x + Math.sin(a) * out;
+        const z = this.z + Math.cos(a) * out;
+        if (!fits(x, z)) continue;
+        this.x = x;
+        this.z = z;
+        break search;
+      }
+      if (ring === 40) this.moveToFreeSpot();
+    }
+    this.vx = this.vz = 0;
+    this.stuck = 0;
+    Object.assign(this.trap, { x: this.x, z: this.z, held: 0, touch: 0, sumX: 0, sumZ: 0 });
+    this.blink = BLINK_TIME;
+    this.unstuck = true;
+  }
+
+  /** Picks up what the ball touches and pushes it out of what is too big. Returns those walls. */
+  private collide(speed: number, picked: Pickup[]): Wall[] {
+    const walls: Wall[] = [];
     for (let prop = 0; prop < CITY_PROPS.length; prop++) {
       if (this.isTiny(prop)) continue;
       const p = CITY_PROPS[prop]!;
-      this.near(prop, this.x, this.z, this.radius, (it, index) => {
+      this.near(prop, this.x, this.z, this.radius * GRAB, (it, index) => {
         const c = Math.cos(it.yaw);
         const s = Math.sin(it.yaw);
         // Ball center in the item's own axes.
@@ -334,12 +490,15 @@ export class CityWorld {
         let ox = lx - qx;
         let oz = lz - qz;
         const gap = Math.hypot(ox, oz);
-        if (gap >= reach) return;
 
         if (p.size <= this.radius * 2) {
-          picked.push({ prop, index, dir: this.take(prop, it, -dy) });
+          // What is already stuck on sticks out past the ball and picks things up too,
+          // and a low thing the ball rolls over is under that clutter.
+          const grab = Math.max(this.radius * OVER, Math.sqrt(Math.max(0, (this.radius * GRAB) ** 2 - dy ** 2)));
+          if (gap < grab) picked.push({ prop, index, dir: this.take(prop, it, -dy) });
           return;
         }
+        if (gap >= reach) return;
         // Push the ball back out of the box.
         let depth = reach - gap;
         if (gap > 1e-9) {
@@ -354,29 +513,34 @@ export class CityWorld {
         }
         const nx = ox * c + oz * s;
         const nz = -ox * s + oz * c;
-        this.impact = Math.max(this.impact, -(this.vx * nx + this.vz * nz) / speed);
+        const into = this.vx * nx + this.vz * nz;
+        this.impact = Math.max(this.impact, -into / speed);
         this.x += nx * depth;
         this.z += nz * depth;
-        walls.push({ prop, index, nx, nz });
+        // Stop going into it; sliding along stays.
+        if (into < 0) {
+          this.vx -= into * nx;
+          this.vz -= into * nz;
+        }
+        walls.push({ prop, index, nx, nz, inside: gap <= 1e-9 });
       });
     }
+    return walls;
+  }
 
-    // Squeezed between two walls: the smaller one gives way, so the ball never gets stuck.
-    for (const a of walls) {
-      const b = walls.find((w) => w.nx * a.nx + w.nz * a.nz < -0.3 && w.prop >= a.prop);
-      const it = this.items[a.prop]![a.index]!;
-      if (!b || !it.alive || CITY_PROPS[a.prop]!.size > this.radius * 3.2) continue;
-      picked.push({ prop: a.prop, index: a.index, dir: this.take(a.prop, it, 0) });
-    }
-
-    const limit = CITY_HALF - this.radius;
-    this.x = Math.max(-limit, Math.min(limit, this.x));
-    this.z = Math.max(-limit, Math.min(limit, this.z));
-    return picked;
+  /** Flat distance from the ball's center to a thing's box. */
+  private gapTo(prop: number, it: CityItem): number {
+    const p = CITY_PROPS[prop]!;
+    const c = Math.cos(it.yaw);
+    const s = Math.sin(it.yaw);
+    const lx = (this.x - it.x) * c - (this.z - it.z) * s;
+    const lz = (this.x - it.x) * s + (this.z - it.z) * c;
+    return Math.hypot(lx - Math.max(-p.w / 2, Math.min(p.w / 2, lx)), lz - Math.max(-p.d / 2, Math.min(p.d / 2, lz)));
   }
 
   private take(prop: number, it: CityItem, dy: number): [number, number, number] {
     it.alive = false;
+    if (it.id !== undefined) this.clearedArea += this.sharedAreaOf.get(it.id) ?? 0;
     const dir: [number, number, number] = [it.x - this.x, dy, it.z - this.z];
     // Slow rollers grow faster and fast ones slower, so everyone gets to roll buildings.
     const help = Math.max(0.4, Math.min(8, (this.expected() / (this.radius * 2)) ** 0.65));

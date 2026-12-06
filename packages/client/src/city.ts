@@ -1,9 +1,10 @@
-import { ROUND_DURATION, computeMoveDir } from "@growroll/shared";
+import { ROUND_DURATION, computeMoveDir, type RoundResult } from "@growroll/shared";
 import { Beetle } from "./beetle.js";
+import { awardsOf, formatShare, teamLevelOf, teamTitleOf } from "./cityAwards.js";
 import { CityOnline } from "./cityOnline.js";
 import { save, store } from "./citySave.js";
 import { CitySound } from "./citySound.js";
-import { CityUi, type Action } from "./cityUi.js";
+import { CityUi, levelOf, type Action } from "./cityUi.js";
 import { CityView } from "./cityView.js";
 import { CITY_PROPS, CityWorld, type Pickup } from "./cityWorld.js";
 import { Effects } from "./effects.js";
@@ -14,7 +15,6 @@ import { Input } from "./input.js";
 const SERVER_URL = import.meta.env.PROD ? "wss://growroll.testadd.party" : (import.meta.env.VITE_SERVER_URL ?? "ws://localhost:8080");
 /** A finished order swells the ball by this much. */
 const ORDER_BONUS = 1.07;
-const RAM_BONUS = 1.04;
 /** Behind the menu the beetle rolls on its own, starting with a ball this wide. */
 const DEMO_RADIUS = 0.16;
 
@@ -38,6 +38,14 @@ export function startCity(): void {
   let left = ROUND_DURATION;
   let count = 0;
   let orders = 0;
+  /** Volume taken from bigger balls by bumping them. */
+  let gain = 0;
+  /** Rolled up the one UFO. */
+  let ufo = false;
+  /** Highest title reached this round, so shrinking and growing back does not cheer twice. */
+  let level = 0;
+  /** Same for the title of everybody together. */
+  let teamLevel = 0;
   let order = { prop: 0, got: 0, need: 1 };
   let online: CityOnline | null = null;
   /** Number of the friends' room, if any. */
@@ -53,11 +61,14 @@ export function startCity(): void {
     world.reset(ROUND_DURATION - seconds, ...spawn);
     view.reset();
     left = seconds;
-    count = orders = 0;
+    count = orders = gain = 0;
+    ufo = false;
+    level = levelOf(world.radius * 2);
+    teamLevel = teamLevelOf(world.cleared);
     mode = "play";
     view.aside = false;
     newOrder();
-    ui.showPlay(code);
+    ui.showPlay(code, online !== null);
     ui.setRanking(null);
     if (save.rounds === 0) {
       ui.toast("내 공보다 작은 것이 붙습니다");
@@ -89,8 +100,8 @@ export function startCity(): void {
     online?.leave();
     online = new CityOnline(SERVER_URL, view, world, save.name || GUEST, room, {
       round: begin,
-      end: (ranking, nextIn) => {
-        finish(ranking.map((r) => ({ name: r.name, radius: r.radius, me: r.playerId === online?.playerId })));
+      end: (results, nextIn) => {
+        finish(results);
         left = nextIn;
       },
       lost: (reason) => {
@@ -98,7 +109,7 @@ export function startCity(): void {
         code = "";
         if (mode === "play" || mode === "pause") {
           mode = "play";
-          ui.showPlay("");
+          ui.showPlay("", false);
           ui.setRanking(null);
           ui.toast("연결이 끊겨 혼자 굴립니다");
         } else {
@@ -108,14 +119,18 @@ export function startCity(): void {
           );
         }
       },
-      rammed: (by) => {
-        sound.ouch();
-        ui.toast(`앗! ${by} 님이 들이받았습니다`);
-      },
-      ramming: (whom) => {
-        world.radius *= RAM_BONUS;
+      took: (from, volume) => {
+        gain += volume;
         sound.cheer();
-        ui.toast(`${whom || "누군가"} 들이받기 성공!`, undefined, true);
+        ui.toast(`${from ? `${from} 님` : "큰 공"}에게서 크기를 빼앗았습니다!`, undefined, true);
+      },
+      gave: (to) => {
+        sound.ouch();
+        ui.toast(`앗! ${to || "누군가"} 님이 크기를 빼앗아 갔습니다`);
+      },
+      ufo: (by) => {
+        sound.cheer(true);
+        ui.toast(`${by || "누군가"} 님이 UFO를 굴렸습니다!`, "ufo", true);
       },
     });
   }
@@ -125,7 +140,11 @@ export function startCity(): void {
       .filter(([, n]) => n > 0)
       .reverse();
 
-  function finish(ranking: { name: string; radius: number; me: boolean }[]): void {
+  /** `results` come from the server online; alone there are none. */
+  function finish(results: RoundResult[]): void {
+    const me = online?.playerId ?? null;
+    const ranking = results.map((r) => ({ name: r.name, radius: r.radius, me: r.playerId === me }));
+    const awards = results.length > 1 ? awardsOf(results, me) : [];
     // Joined during the result screen: nothing was rolled yet.
     const played = mode === "play" || mode === "pause";
     mode = "result";
@@ -138,8 +157,8 @@ export function startCity(): void {
       store();
       sound.cheer(true);
     }
-    ui.showPlay(code);
-    ui.showReceipt({ diameter, count, orders, items: rolled(), isBest, ranking, online: online !== null });
+    ui.showPlay(code, online !== null);
+    ui.showReceipt({ diameter, count, orders, items: rolled(), isBest, ranking, online: online !== null, cleared: world.cleared, awards });
   }
 
   // ---- Orders: "bring 6 tangerines", for something that fits the ball right now
@@ -177,6 +196,10 @@ export function startCity(): void {
     count++;
     const item = world.items[p.prop]![p.index]!;
     if (item.id !== undefined) online?.took(item.id);
+    if (id === "ufo") {
+      ufo = true;
+      ui.toast("하나뿐인 UFO를 굴렸습니다!", id, true);
+    }
     const share = Math.min(1, size / (world.radius * 2));
     sound.pickup(id, share, first);
     if (share > 0.8) navigator.vibrate?.(12);
@@ -184,6 +207,23 @@ export function startCity(): void {
     // Skip the sparkle for crumbs.
     if (share > 0.5) effects.play("pickup", view.pointAt(p.dir), size * view.zoom * 1.6);
     fillOrder(p.prop);
+  }
+
+  /** Cheers when my title or the title of everybody goes up. */
+  function checkLevels(): void {
+    const now = levelOf(world.radius * 2);
+    if (now > level) {
+      level = now;
+      ui.levelUp(now);
+      sound.cheer(true);
+      navigator.vibrate?.([30, 40, 30]);
+      effects.play("pickup", view.pointAt([0, 0, 0]), world.radius * view.zoom * 5);
+    }
+    const team = teamLevelOf(world.cleared);
+    if (team > teamLevel) {
+      teamLevel = team;
+      ui.toast(`${online ? "다 같이" : "도시"} ${formatShare(world.cleared)} 굴림: "${teamTitleOf(world.cleared)}"`, undefined, true);
+    }
   }
 
   // ---- Buttons
@@ -282,7 +322,8 @@ export function startCity(): void {
       else {
         ui.setTime(left);
         if (Math.ceil(left) < before && left < 10 && left > 0) sound.tick();
-        if (left === 0 && !online) finish([]);
+        // Alone, rolling up the whole city ends the round too (online the server says so).
+        if ((left === 0 || world.cleared >= 1) && !online) finish([]);
       }
     }
 
@@ -297,12 +338,20 @@ export function startCity(): void {
         quiet = 0.4;
         sound.thud(world.impact);
       }
+      if (world.unstuck) {
+        world.unstuck = false;
+        if (mode === "play") {
+          sound.click();
+          ui.toast("끼어서 빈자리로 옮겼습니다");
+        }
+      }
       if (mode === "play" && CITY_PROPS[order.prop]!.size < world.radius * 0.6) newOrder();
     }
 
-    online?.update(dt, mode === "play", count);
+    online?.update(dt, mode === "play", { score: count, orders, gain, ufo });
     view.update(dt, input.yaw, mode === "result" ? 1 : 1 - left / ROUND_DURATION);
     beetle.update(dt, view.at, world.radius * view.zoom, 2);
+    beetle.visible = view.ball.visible;
     effects.update(dt);
     sound.playing = mode === "play";
     sound.update((id) => view.taken(CITY_PROPS.findIndex((p) => p.id === id)) > 0);
@@ -310,6 +359,8 @@ export function startCity(): void {
 
     if (mode === "play") {
       ui.setSize(world.radius * 2);
+      ui.setTeam(world.cleared);
+      checkLevels();
       rankIn -= dt;
       if (online && rankIn <= 0) {
         rankIn = 0.3;

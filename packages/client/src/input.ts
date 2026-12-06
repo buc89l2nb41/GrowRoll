@@ -30,8 +30,6 @@ export class Input {
 
   constructor(target: HTMLElement) {
     window.addEventListener("keydown", (e) => {
-      // Ignore OS key-repeat so a single tap does not keep "pressing".
-      if (e.repeat) return;
       // Typing a name or pressing a focused button is not steering.
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLButtonElement) return;
       if (
@@ -43,11 +41,22 @@ export class Input {
       ) {
         e.preventDefault();
       }
+      // Key-repeat adds it again, so a key still held after a focus change keeps working.
       this.keys.add(e.code);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.code));
-    // Releasing keys while the tab is hidden never fires keyup.
-    window.addEventListener("blur", () => this.keys.clear());
+    // Keys let go while the page is not listening (another window, the right-click menu) never fire keyup.
+    const releaseAll = () => {
+      this.keys.clear();
+      this.camPointer = null;
+      this.stick = [0, 0];
+    };
+    window.addEventListener("blur", releaseAll);
+    document.addEventListener("visibilitychange", releaseAll);
+    // No right-click menu over the game, so it can never swallow a keyup.
+    window.addEventListener("contextmenu", (e) => {
+      if (!(e.target instanceof HTMLInputElement)) e.preventDefault();
+    });
 
     target.style.touchAction = "none";
     target.addEventListener("pointerdown", (e) => {
@@ -63,8 +72,14 @@ export class Input {
     };
     target.addEventListener("pointerup", endCam);
     target.addEventListener("pointercancel", endCam);
+    target.addEventListener("lostpointercapture", endCam);
     target.addEventListener("pointermove", (e) => {
       if (e.pointerId !== this.camPointer) return;
+      // The button came up somewhere the page did not see.
+      if (e.pointerType === "mouse" && e.buttons === 0) {
+        endCam(e);
+        return;
+      }
       const dx = e.clientX - this.lastX;
       this.lastX = e.clientX;
       this.yaw -= dx * (e.pointerType === "touch" ? 0.008 : 0.005);

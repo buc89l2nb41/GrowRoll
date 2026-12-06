@@ -1,4 +1,5 @@
 import "./city.css";
+import { formatShare, teamTitleOf, type Award } from "./cityAwards.js";
 import { CITY_PROPS } from "./cityWorld.js";
 import { save, store } from "./citySave.js";
 
@@ -19,6 +20,8 @@ const TITLES: [number, string][] = [
   [Infinity, "새로운 행성"],
 ];
 const titleOf = (diameter: number) => TITLES.find(([max]) => diameter < max)![1];
+/** Which of the TITLES the ball has reached, 0 for the first. */
+export const levelOf = (diameter: number) => TITLES.findIndex(([max]) => diameter < max);
 
 // The letters are drawn, so the logo looks the same on every device.
 const LETTERS = [
@@ -58,6 +61,10 @@ export interface RoundReport {
   isBest: boolean;
   ranking: { name: string; radius: number; me: boolean }[];
   online: boolean;
+  /** Share of the city rolled up by everybody, 0 to 1. */
+  cleared: number;
+  /** Prizes; empty when alone. */
+  awards: Award[];
 }
 
 const html = `
@@ -66,6 +73,7 @@ const html = `
   <div class="left">
     <div class="paper size"><b id="c-size"></b><div class="next"><img id="c-next-icon" alt=""><div><span id="c-next"></span><div class="bar"><i id="c-bar"></i></div></div></div></div>
     <div class="paper order" id="c-order"><small>주문</small><img id="c-order-icon" alt=""><span id="c-order-text"></span></div>
+    <div class="paper team"><span><i id="c-team-who">다 같이 </i>굴린 도시 <b id="c-team"></b></span><div class="bar"><i id="c-team-bar"></i></div></div>
   </div>
   <div id="c-time" class="paper"></div>
   <div class="right">
@@ -74,6 +82,7 @@ const html = `
     <ol class="paper" id="c-rank" hidden></ol>
   </div>
   <div id="c-toasts" aria-live="polite"></div>
+  <div id="c-level" aria-live="polite" hidden><small>칭호가 올랐습니다</small><b></b><span></span></div>
 </div>
 <section id="menu">
   <div class="awning"></div>
@@ -99,6 +108,7 @@ export class CityUi {
   private lastText = new Map<HTMLElement, string>();
   private sheet: HTMLElement;
   private card: HTMLElement;
+  private levelTimer = 0;
 
   constructor(
     private icon: (id: string) => string,
@@ -155,13 +165,33 @@ export class CityUi {
     this.el("c-best").textContent = save.best ? `최고 기록 ${formatSize(save.best)} · ${titleOf(save.best)}` : "3분 안에 동전부터 빌딩까지";
   }
 
-  showPlay(invite: string): void {
+  showPlay(invite: string, together = true): void {
     this.closeSheet();
+    this.el("c-team-who").hidden = !together;
     this.el("menu").hidden = true;
     this.el("play").hidden = false;
     this.el("c-invite").hidden = !invite;
     this.el("c-invite").textContent = invite && `방 ${invite} 초대하기`;
     this.el("c-toasts").replaceChildren();
+    this.el("c-level").hidden = true;
+  }
+
+  /** Big banner in the middle when the ball reaches the next of the TITLES. */
+  levelUp(level: number): void {
+    const banner = this.el("c-level");
+    banner.querySelector("b")!.textContent = `"${TITLES[level]![1]}"`;
+    banner.querySelector("span")!.textContent = `공 지름 ${formatSize(TITLES[level - 1]![0])} 돌파`;
+    banner.hidden = false;
+    // Start the animation again even if the last banner is still up.
+    banner.classList.remove("show");
+    void banner.offsetWidth;
+    banner.classList.add("show");
+    clearTimeout(this.levelTimer);
+    this.levelTimer = window.setTimeout(() => (banner.hidden = true), 2600);
+    const size = this.el("c-size").parentElement!;
+    size.classList.remove("flash");
+    void size.offsetWidth;
+    size.classList.add("flash");
   }
 
   setTime(seconds: number): void {
@@ -179,6 +209,12 @@ export class CityUi {
     const from = CITY_PROPS[i - 1]?.size ?? 0;
     const share = next ? (diameter - from) / (next.size - from) : 1;
     this.el("c-bar").style.transform = `scaleX(${Math.round(share * 50) / 50})`;
+  }
+
+  /** Share of the city everybody rolled up, 0 to 1. */
+  setTeam(cleared: number): void {
+    this.text("c-team", formatShare(cleared));
+    this.el("c-team-bar").style.transform = `scaleX(${Math.round(cleared * 100) / 100})`;
   }
 
   setOrder(prop: number, got: number, need: number): void {
@@ -278,8 +314,14 @@ export class CityUi {
       .map(([i, n]) => `<li><img src="${this.icon(CITY_PROPS[i]!.id)}" alt=""><span>${CITY_PROPS[i]!.name}</span><b>${n}${CITY_PROPS[i]!.unit}</b></li>`)
       .join("");
     const more = r.items.length - 7;
+    const together = r.ranking.length > 1;
+    const awards = r.awards
+      .map((a) => `<li class="${a.me ? "me" : ""}"><em>${a.title}</em><span></span><small>${a.detail}</small></li>`)
+      .join("");
     this.open(
       `<h2>영수증</h2><p class="shop">행복슈퍼 앞 골목에서 시작</p>
+      <div class="team">${together ? "다 같이" : "혼자서"} 도시 ${formatShare(r.cleared)} 굴림<b>"${teamTitleOf(r.cleared)}"</b></div>
+      ${awards ? `<ul class="awards">${awards}</ul>` : ""}
       <ul>${rows}</ul>${more > 0 ? `<p>그 밖에 ${more}종</p>` : ""}
       <div class="total"><span>${r.count.toLocaleString()}개 · 주문 ${r.orders}건</span><b>${formatSize(r.diameter)}</b></div>
       <p class="title">"${titleOf(r.diameter)}"</p>
@@ -290,6 +332,8 @@ export class CityUi {
       "receipt",
     );
     this.card.querySelector("ol")?.append(...this.rankRows(r.ranking));
+    // Names are typed by players: set as text, never as HTML.
+    this.card.querySelectorAll(".awards span").forEach((el, i) => (el.textContent = r.awards[i]!.name));
   }
 
   /** Countdown to the next online round. */

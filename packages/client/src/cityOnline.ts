@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { CITY_ROOM, START_RADIUS, type PlayerState, type RoundEndMessage } from "@growroll/shared";
+import { CITY_ROOM, START_RADIUS, type PlayerState, type RoundResult } from "@growroll/shared";
 import { Beetle } from "./beetle.js";
 import type { CityView } from "./cityView.js";
-import { CITY_PROPS, type CityWorld } from "./cityWorld.js";
+import { CITY_PROPS, sharedId, type CityWorld } from "./cityWorld.js";
 import { Net } from "./net.js";
 
 /** Things shown on another player's ball: kinds and pieces of each. */
@@ -10,9 +10,16 @@ const SHELL_KINDS = 5;
 const SHELL_PIECES = 9;
 /** Balls this many times bigger or smaller do not touch each other. */
 const TOUCH_RATIO = 4;
-/** How much bigger a ball must be to ram another. */
-const RAM_RATIO = 1.15;
-const SAFE_MS = 3000;
+/** On a bump this share of the volume difference goes from the bigger ball to the smaller one... */
+const SHARE = 0.15;
+/** ...but never more than this share of the smaller ball's own volume. */
+const SHARE_CAP = 0.5;
+/** Less than this share of the smaller ball is just a bounce. */
+const SHARE_MIN = 0.01;
+/** The same two balls trade size once in this long. */
+const PAIR_MS = 5000;
+/** The map has one UFO. */
+const UFO_ID = sharedId(CITY_PROPS.findIndex((p) => p.id === "ufo"), 0);
 const UP = new THREE.Vector3(0, 1, 0);
 
 /** Another player's ball. What is stuck to it is made up from its size. */
@@ -126,11 +133,23 @@ class Rival {
 export interface OnlineEvents {
   /** A round runs; `left` seconds remain. `spawn` is where to start in a fresh one. */
   round(left: number, spawn: [number, number]): void;
-  end(ranking: RoundEndMessage["ranking"], nextIn: number): void;
+  end(results: RoundResult[], nextIn: number): void;
   /** Not connected any more (or never was). */
   lost(reason: "full" | "offline" | "old"): void;
-  rammed(by: string): void;
-  ramming(whom: string): void;
+  /** Bumped a bigger ball and took `volume` of it. */
+  took(from: string, volume: number): void;
+  /** A smaller ball bumped this one and took `volume`. */
+  gave(to: string, volume: number): void;
+  /** Someone else rolled up the one UFO. */
+  ufo(by: string): void;
+}
+
+/** What this player did this round, sent along with the ball. */
+export interface PlayerRecord {
+  score: number;
+  orders: number;
+  gain: number;
+  ufo: boolean;
 }
 
 /** Plays the city with others. Each client rolls its own ball; big things are there once for everybody. */
@@ -139,7 +158,9 @@ export class CityOnline {
   private rivals = new Map<string, Rival>();
   private sendIn = 0;
   private seq = 0;
-  private safeUntil = 0;
+  /** When each other ball may trade size with this one again. */
+  private nextTrade = new Map<string, number>();
+  private playing = false;
   private spawn: [number, number] = [0, 0];
   roomId = "";
 
@@ -155,7 +176,7 @@ export class CityOnline {
     const wanted = code ? `${CITY_ROOM}.${code}` : CITY_ROOM;
     this.net = new Net(url);
     this.net.onStatus = (s) => {
-      if (s === "online") this.net.send({ t: "join", name, roomId: wanted });
+      if (s === "online") this.net.send({ t: "join", name, roomId: wanted, shared: world.sharedCount });
       if (s === "offline") this.drop(this.net.closeCode === 1013 ? "full" : "offline");
     };
     this.net.onMessage = (msg) => {
@@ -172,6 +193,7 @@ export class CityOnline {
           if (msg.roundMs) events.round(msg.roundMs / 1000, this.spawn);
           break;
         case "roundStart":
+          this.nextTrade.clear();
           events.round(msg.roundMs / 1000, this.spawn);
           break;
         case "roundEnd":
@@ -181,13 +203,15 @@ export class CityOnline {
           this.sync(msg.players);
           break;
         case "pickup":
-          if (msg.playerId !== this.net.playerId) world.remove(msg.objectId);
+          if (msg.playerId === this.net.playerId) break;
+          world.remove(msg.objectId);
+          if (msg.objectId === UFO_ID && msg.playerId) events.ufo(this.rivals.get(msg.playerId)?.state.name ?? "");
           break;
         case "playerLeft":
           this.removeRival(msg.playerId);
           break;
         case "bump":
-          if (msg.by === this.net.playerId) events.ramming(this.rivals.get(msg.playerId)?.state.name ?? "");
+          if (msg.from === this.net.playerId) this.give(msg.to, msg.amount);
           break;
       }
     };
@@ -235,9 +259,14 @@ export class CityOnline {
       .sort((a, b) => b.radius - a.radius);
   }
 
-  /** Balls of similar size bump; a clearly bigger one knocks the other away. */
+  /**
+   * Balls of similar size bump and trade size: some of the bigger one goes to the smaller one,
+   * so both move toward the middle. The smaller ball's screen decides, because it is the one
+   * pushed out of the touch, often before the other screen sees it. The bigger one is told.
+   */
   private collide(): void {
     const { world } = this;
+    const me = this.net.playerId ?? "";
     for (const [id, rival] of this.rivals) {
       const ratio = rival.radius / world.radius;
       if (ratio > TOUCH_RATIO || ratio < 1 / TOUCH_RATIO) continue;
@@ -249,22 +278,49 @@ export class CityOnline {
       const push = (depth / distance) * (ratio / (1 + ratio));
       world.x += dx * push;
       world.z += dz * push;
-      if (ratio < RAM_RATIO || performance.now() < this.safeUntil) continue;
-      this.safeUntil = performance.now() + SAFE_MS;
-      world.rammed(dx / distance, dz / distance);
-      this.net.send({ t: "bump", by: id });
-      this.events.rammed(rival.state.name);
+
+      const mine = world.radius;
+      const theirs = rival.state.radius;
+      if (mine > theirs || (mine === theirs && me > id)) continue;
+      const now = performance.now();
+      if (now < (this.nextTrade.get(id) ?? 0)) continue;
+      const small = mine ** 3;
+      const amount = Math.min((theirs ** 3 - small) * SHARE, small * SHARE_CAP);
+      if (amount < small * SHARE_MIN) continue;
+      this.nextTrade.set(id, now + PAIR_MS);
+      world.resize(amount);
+      world.knock(dx / distance, dz / distance);
+      this.net.send({ t: "bump", with: id, amount });
+      this.events.took(rival.state.name, amount);
     }
   }
 
-  update(dt: number, playing: boolean, score: number): void {
+  /** A smaller ball's screen says it bumped this one and took `amount`: shrink and bounce away from it. */
+  private give(to: string, amount: number): void {
+    if (!this.playing) return;
     const { world } = this;
+    const rival = this.rivals.get(to);
+    this.nextTrade.set(to, performance.now() + PAIR_MS);
+    world.resize(-amount);
+    if (rival) {
+      const dx = world.x - rival.x;
+      const dz = world.z - rival.z;
+      const distance = Math.hypot(dx, dz) || 1e-6;
+      world.knock(dx / distance, dz / distance, 0.5);
+    }
+    this.events.gave(rival?.state.name ?? "", amount);
+  }
+
+  update(dt: number, playing: boolean, record: PlayerRecord): void {
+    const { world } = this;
+    this.playing = playing;
     // Everyone starts close together and needs a moment to get apart.
     if (playing && world.radius > 0.04) this.collide();
     for (const r of this.rivals.values()) r.update(dt, world);
     this.sendIn -= dt;
     if (this.sendIn > 0 || !this.roomId) return;
     this.sendIn = 0.05;
-    this.net.send({ t: "state", seq: this.seq++, pos: [world.x, world.radius, world.z], rot: [0, 0, 0, 1], radius: world.radius, score });
+    const { score, orders, gain, ufo } = record;
+    this.net.send({ t: "state", seq: this.seq++, pos: [world.x, world.radius, world.z], rot: [0, 0, 0, 1], radius: world.radius, score, orders, gain, ufo });
   }
 }
