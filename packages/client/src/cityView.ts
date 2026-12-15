@@ -29,7 +29,15 @@ const FAR_AWAY = 14;
 const TILTS = [CAMERA_HEIGHT_RATIO, 1.1, 2.2];
 const FOLLOW = cameraFollowOffset(START_RADIUS, CAMERA_FOV, CAMERA_BALL_SCREEN_FRACTION, CAMERA_HEIGHT_RATIO);
 const CAMERA_DISTANCE = Math.hypot(FOLLOW.dist, FOLLOW.height);
-const PHONE = window.matchMedia("(pointer: coarse)").matches;
+/** Angle of the camera above the ball: the usual one, the lowest (just over the ground) and the highest. */
+const USUAL_ANGLE = Math.atan(CAMERA_HEIGHT_RATIO);
+const LOWEST_ANGLE = -0.06;
+const HIGHEST_ANGLE = 1.45;
+/** Once the camera is down at the ground it can still turn up this far, toward the rooftops. */
+const LOOK_OVER = 0.6;
+/** How far the player can look down and up from the usual view, in radians. */
+export const PITCH_RANGE: [number, number] = [USUAL_ANGLE - HIGHEST_ANGLE, USUAL_ANGLE - LOWEST_ANGLE + LOOK_OVER];
+const PHONE =window.matchMedia("(pointer: coarse)").matches;
 const UP = new THREE.Vector3(0, 1, 0);
 const ONE = new THREE.Vector3(1, 1, 1);
 
@@ -350,8 +358,8 @@ export class CityView {
     this.wantedTilt = clear ?? TILTS[1]!;
   }
 
-  /** `progress` is how much of the round is over. */
-  update(dt: number, yaw: number, progress: number): void {
+  /** `progress` is how much of the round is over, `pitch` how far the player looks up from the usual view. */
+  update(dt: number, yaw: number, progress: number, pitch = 0): void {
     const { world, ball, at, city, ground, camera } = this;
     this.time += dt;
     this.look.time.value = this.time;
@@ -391,12 +399,18 @@ export class CityView {
 
     if (this.time > this.nextLook) {
       this.nextLook = this.time + 0.15;
-      this.chooseTilt(yaw);
+      // Looking up on purpose: do not lift the camera over walls, they dissolve in front of the ball anyway.
+      if (pitch > 0.05) this.wantedTilt = TILTS[0]!;
+      else this.chooseTilt(yaw);
     }
     this.tilt += (this.wantedTilt - this.tilt) * (1 - Math.exp(-dt * 3.5));
-    const along = CAMERA_DISTANCE / Math.hypot(1, this.tilt);
-    camera.position.set(at.x - Math.sin(yaw) * along, at.y + along * this.tilt, at.z - Math.cos(yaw) * along);
+    const wanted = Math.min(HIGHEST_ANGLE, Math.atan(this.tilt) - pitch);
+    const angle = Math.max(LOWEST_ANGLE, wanted);
+    const along = CAMERA_DISTANCE * Math.cos(angle);
+    camera.position.set(at.x - Math.sin(yaw) * along, at.y + CAMERA_DISTANCE * Math.sin(angle), at.z - Math.cos(yaw) * along);
     camera.lookAt(at);
+    // The camera cannot go into the ground, so from there on only the view turns up.
+    camera.rotateX(angle - wanted);
     this.look.focus.value = CAMERA_DISTANCE;
   }
 

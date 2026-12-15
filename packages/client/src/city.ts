@@ -5,7 +5,7 @@ import { CityOnline } from "./cityOnline.js";
 import { save, store } from "./citySave.js";
 import { CitySound } from "./citySound.js";
 import { CityUi, levelOf, type Action } from "./cityUi.js";
-import { CityView } from "./cityView.js";
+import { CityView, PITCH_RANGE } from "./cityView.js";
 import { CITY_PROPS, CityWorld, type Pickup } from "./cityWorld.js";
 import { Effects } from "./effects.js";
 import { Input } from "./input.js";
@@ -28,6 +28,7 @@ export function startCity(): void {
   const view = new CityView(document.getElementById("app")!, world);
   const { renderer, icons } = view;
   const input = new Input(renderer.domElement);
+  input.pitchRange = PITCH_RANGE;
   const beetle = new Beetle(view.scene, input.yaw);
   const effects = new Effects(view.scene);
   const sound = new CitySound(save.sound);
@@ -60,6 +61,7 @@ export function startCity(): void {
   function begin(seconds = ROUND_DURATION, spawn: [number, number] = [0, 0]): void {
     world.reset(ROUND_DURATION - seconds, ...spawn);
     view.reset();
+    input.pitch = 0;
     left = seconds;
     count = orders = gain = 0;
     ufo = false;
@@ -349,7 +351,8 @@ export function startCity(): void {
     }
 
     online?.update(dt, mode === "play", { score: count, orders, gain, ufo });
-    view.update(dt, input.yaw, mode === "result" ? 1 : 1 - left / ROUND_DURATION);
+    const playing = mode === "play" || mode === "pause";
+    view.update(dt, input.yaw, mode === "result" ? 1 : 1 - left / ROUND_DURATION, playing ? input.pitch : 0);
     beetle.update(dt, view.at, world.radius * view.zoom, 2);
     beetle.visible = view.ball.visible;
     effects.update(dt);

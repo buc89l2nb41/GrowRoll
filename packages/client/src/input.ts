@@ -19,10 +19,15 @@ export class Input {
   private keys = new Set<string>();
   /** Camera yaw in radians, controlled by pointer drag. */
   yaw = 0;
+  /** How far the player looks up (+) or down (-) from the usual view, in radians. */
+  pitch = 0;
+  /** Lowest and highest `pitch`. */
+  pitchRange: [number, number] = [-1, 1];
 
   /** Pointer currently rotating the camera (mouse or one finger). */
   private camPointer: number | null = null;
   private lastX = 0;
+  private lastY = 0;
 
   /** Joystick state: analog axes in [-1, 1] (x = strafe, y = forward). */
   private stick: [number, number] = [0, 0];
@@ -63,6 +68,7 @@ export class Input {
       if (this.camPointer !== null) return;
       this.camPointer = e.pointerId;
       this.lastX = e.clientX;
+      this.lastY = e.clientY;
       capture(target, e.pointerId);
     });
     const endCam = (e: PointerEvent) => {
@@ -81,8 +87,14 @@ export class Input {
         return;
       }
       const dx = e.clientX - this.lastX;
+      const dy = e.clientY - this.lastY;
       this.lastX = e.clientX;
-      this.yaw -= dx * (e.pointerType === "touch" ? 0.008 : 0.005);
+      this.lastY = e.clientY;
+      const touch = e.pointerType === "touch";
+      this.yaw -= dx * (touch ? 0.008 : 0.005);
+      // Dragging up looks up. Slower than turning, so a sideways swipe hardly tips the view.
+      const [low, high] = this.pitchRange;
+      this.pitch = Math.max(low, Math.min(high, this.pitch - dy * (touch ? 0.005 : 0.004)));
     });
 
     // Phones/tablets get the joystick right away; touch-screen laptops get it
